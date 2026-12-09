@@ -21,7 +21,7 @@ echo ""
 
 if [[ "${DELETE_PVC}" == "true" ]]; then
   echo "==> Deleting PVC (trained model data will be lost)..."
-  "${KUBECTL}" delete pvc shared-support-data -n "${DEMO_NAMESPACE}" --ignore-not-found
+  "${KUBECTL}" delete pvc shared-support-data-demo -n "${DEMO_NAMESPACE}" --ignore-not-found
 fi
 
 TMP_DIR="$(mktemp -d)"

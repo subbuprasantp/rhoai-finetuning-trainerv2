@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: shared-support-data
+  name: shared-support-data-demo
   namespace: osft-banking-support-demo
   labels:
     app.kubernetes.io/part-of: rhoai-banking-support-demo
@@ -9,7 +9,7 @@ metadata:
     # "Attach existing storage" in the workbench form.
     opendatahub.io/dashboard: "true"
   annotations:
-    openshift.io/display-name: shared-support-data
+    openshift.io/display-name: shared-support-data-demo
 spec:
   accessModes:
     - ReadWriteMany

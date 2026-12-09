@@ -13,7 +13,7 @@ fi
 DEMO_NAMESPACE="${DEMO_NAMESPACE:-osft-banking-support-demo}"
 STORAGE_CLASS="${STORAGE_CLASS:-efs-csi}"
 PVC_SIZE="${PVC_SIZE:-50Gi}"
-DEMO_PVC_NAME="${DEMO_PVC_NAME:-shared-support-data}"
+DEMO_PVC_NAME="${DEMO_PVC_NAME:-shared-support-data-demo}"
 DEMO_WORKBENCH_SA="${DEMO_WORKBENCH_SA:-jupyterhub}"
 
 echo "==> Banking Support Agent — infrastructure setup"
@@ -51,7 +51,7 @@ done
 
 apply_sed "s/storageClassName: efs-csi/storageClassName: ${STORAGE_CLASS}/g" "${TMP_DIR}/pvc.yaml"
 apply_sed "s/storage: 50Gi/storage: ${PVC_SIZE}/g" "${TMP_DIR}/pvc.yaml"
-apply_sed "s/name: shared-support-data/name: ${DEMO_PVC_NAME}/g" "${TMP_DIR}/pvc.yaml"
+apply_sed "s/name: shared-support-data-demo/name: ${DEMO_PVC_NAME}/g" "${TMP_DIR}/pvc.yaml"
 
 echo "==> Applying namespace, ServiceAccount, and RBAC..."
 "${KUBECTL}" apply -k "${TMP_DIR}"

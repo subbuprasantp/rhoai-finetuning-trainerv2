@@ -4,7 +4,7 @@
 
 demo:
   namespace: osft-banking-support-demo
-  pvc_name: shared-support-data
+  pvc_name: shared-support-data-demo
   pvc_size: 50Gi
   storage_class: efs-csi          # Set to the RWX StorageClass on this cluster
   service_account: osft-dist-banking-demo

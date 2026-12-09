@@ -19,7 +19,7 @@ A base LLM hallucinates conversational filler when asked to route banking compla
          │                         │
          │              ┌──────────▼───────────┐
          └─────────────▶│  RWX PVC             │
-                        │  shared-support-data │
+                        │  shared-support-data-demo │
                         └──────────┬───────────┘
                                    │
                         ┌──────────▼───────────┐
@@ -49,7 +49,7 @@ The training shape is set by `TRAIN_NNODES` and `TRAIN_GPUS_PER_NODE` (default 1
 | Workbench during training | CPU hardware profile, so the GPUs stay free for the TrainJob |
 | Comparison cell | Restart the workbench on a 1-GPU hardware profile after the TrainJob pods exit |
 | vLLM | 1-GPU hardware profile on a GPU the workbench is not using |
-| Storage | RWX StorageClass and a 50 Gi PVC (`shared-support-data`) |
+| Storage | RWX StorageClass and a 50 Gi PVC (`shared-support-data-demo`) |
 
 This demo uses the AWS EFS StorageClass `efs-csi`. That class was created from [openshift-infra](https://github.com/dandawg/openshift-infra/tree/main), which deploys ReadWriteMany storage on an AWS-backed OpenShift cluster:
 
@@ -119,7 +119,7 @@ This creates:
 
 - Namespace `osft-banking-support-demo`
 - ServiceAccount `osft-dist-banking-demo` with MLflow RBAC
-- RWX PVC `shared-support-data`
+- RWX PVC `shared-support-data-demo`
 
 ### Step 3: Create the workbench
 
@@ -131,7 +131,7 @@ This creates:
 | Image | **Training \| Jupyter \| PyTorch \| CUDA \| Python** (the default 3.5 image) |
 | Hardware profile | CPU while you submit and stream the TrainJob |
 | Workbench home | Default storage class, ReadWriteOnce, 20 Gi |
-| Shared data | Mount PVC `shared-support-data` at `/opt/app-root/src/shared` |
+| Shared data | Mount PVC `shared-support-data-demo` at `/opt/app-root/src/shared` |
 | Annotation | `opendatahub.io/mlflow-instance` so MLflow env vars are injected |
 
 3. Clone or upload this repository into the workbench.
@@ -184,7 +184,7 @@ After training completes:
 |-------|-------|
 | Model type | **Generative AI model** |
 | Deployment method | **Inference service** (KServe with a serving runtime template). The LLM inference service options target Models as a Service and use a different endpoint |
-| Model location | **Cluster storage** → PVC `shared-support-data`, path from Cell 9 output |
+| Model location | **Cluster storage** → PVC `shared-support-data-demo`, path from Cell 9 output |
 | Model deployment name | `banking-routing-model` |
 | Serving runtime | `vLLM NVIDIA GPU ServingRuntime for KServe` |
 | Hardware profile | 1 GPU (one the workbench is not using) |
@@ -227,7 +227,7 @@ The predictor Service is headless (`clusterIP: None`), so its DNS name resolves 
 |----------|---------|-------------|
 | `DEMO_NAMESPACE` | `osft-banking-support-demo` | Kubernetes / DSP namespace |
 | `STORAGE_CLASS` | `efs-csi` | RWX StorageClass for the PVC |
-| `DEMO_PVC_NAME` | `shared-support-data` | Shared PVC name |
+| `DEMO_PVC_NAME` | `shared-support-data-demo` | Shared PVC name |
 | `DEMO_SA_NAME` | `osft-dist-banking-demo` | Training worker ServiceAccount |
 | `VLLM_MODEL_NAME` | `banking-routing-model` | Model name in RHOAI UI and inference cell |
 | `TRAIN_NNODES` | `1` | Training nodes. Set it on the workbench too if you change it |
