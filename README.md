@@ -14,7 +14,7 @@ A base LLM hallucinates conversational filler when asked to route banking compla
 ┌─────────────────┐     ┌──────────────────────┐     ┌─────────────────┐
 │  Jupyter         │     │  Kubeflow Trainer v2  │     │  MLflow         │
 │  Workbench       │────▶│  (training-hub OSFT)  │────▶│  (metrics)      │
-│  (this notebook) │     │  2 nodes × 1 GPU      │     │                 │
+│  (this notebook) │     │  N nodes × 1 GPU      │     │                 │
 └────────┬────────┘     └──────────┬───────────┘     └─────────────────┘
          │                         │
          │              ┌──────────▼───────────┐
@@ -41,14 +41,14 @@ This repo assumes you already have a working OpenShift cluster with RHOAI 3.5. *
 
 ### 2. GPU nodes and RWX storage
 
-This demo is sized for two `g6e.2xlarge` workers (1x NVIDIA L40S, 8 vCPU, 64 GiB each). The SNO control plane is not a training node.
+The training shape is set by `TRAIN_NNODES` and `TRAIN_GPUS_PER_NODE` (default 1 × 1). The demo was originally sized for two `g6e.2xlarge` workers (1x NVIDIA L40S, 8 vCPU, 64 GiB each) next to a Single Node OpenShift (SNO) control plane that does no training; use `TRAIN_NNODES=2` for that layout.
 
 | Resource | Requirement |
 |----------|-------------|
-| Training | 2 Ready workers, 1 GPU each (`nnodes=2`, `nproc_per_node=1`, 4 CPU, 32 Gi memory) |
-| Workbench during training | CPU hardware profile, so both GPUs stay free for the TrainJob |
+| Training | `TRAIN_NNODES` Ready GPU nodes with `TRAIN_GPUS_PER_NODE` GPUs each (default 1 × 1), plus 4 CPU and 32 Gi memory per node |
+| Workbench during training | CPU hardware profile, so the GPUs stay free for the TrainJob |
 | Comparison cell | Restart the workbench on a 1-GPU hardware profile after the TrainJob pods exit |
-| vLLM | 1-GPU hardware profile on the other L40S |
+| vLLM | 1-GPU hardware profile on a GPU the workbench is not using |
 | Storage | RWX StorageClass and a 50 Gi PVC (`shared-support-data`) |
 
 This demo uses the AWS EFS StorageClass `efs-csi`. That class was created from [openshift-infra](https://github.com/dandawg/openshift-infra/tree/main), which deploys ReadWriteMany storage on an AWS-backed OpenShift cluster:
@@ -74,7 +74,7 @@ Install the distributed-workload operators and DataScienceCluster settings from 
 - A CPU hardware profile and a 1-GPU hardware profile in the dashboard
 - `training-hub` ClusterTrainingRuntime (`oc get clustertrainingruntime`)
 
-If the demo namespace is labeled `kueue.openshift.io/managed=true`, it needs a LocalQueue whose ClusterQueue can admit `nvidia.com/gpu: 2` at the same time. Otherwise the TrainJob stays suspended.
+If the demo namespace is labeled `kueue.openshift.io/managed=true`, it needs a LocalQueue whose ClusterQueue can admit `TRAIN_NNODES × TRAIN_GPUS_PER_NODE` GPUs at the same time. Otherwise the TrainJob stays suspended.
 
 Model serving for this demo is the single-model serving UI (KServe + vLLM), not the MaaS API gateway.
 
@@ -124,7 +124,7 @@ This creates:
 ### Step 3: Create the workbench
 
 1. In the RHOAI Dashboard, create a **Data Science Project** linked to namespace `osft-banking-support-demo`.
-2. Create a **Workbench** on a **CPU hardware profile**. A GPU on the workbench would take one of the two L40S devices and leave the TrainJob pending.
+2. Create a **Workbench** on a **CPU hardware profile**. A GPU on the workbench can take the device the TrainJob needs and leave it pending. If you changed `TRAIN_NNODES` or `TRAIN_GPUS_PER_NODE` from the default, set the same values as workbench environment variables.
 
 | Setting | Value |
 |---------|-------|
@@ -139,7 +139,7 @@ This creates:
 
 The default image does not include the Kubeflow SDK. Cell 5 installs it from the OpenShift AI 3.5 Python index. Run that cell once, restart the kernel, then continue from Cell 1.
 
-After Cell 8 finishes and the TrainJob pods are gone, stop the workbench and start it again on a **1-GPU hardware profile**, then run Cell 11. Cell 13 does not need a GPU on the workbench.
+After Cell 8 finishes and the TrainJob pods are gone, stop the workbench and start it again on a **1-GPU hardware profile**, then run Cell 11. Cell 12 does not need a GPU on the workbench.
 
 ### Optional: custom workbench image
 
@@ -168,27 +168,28 @@ Execute cells in order. Expected runtime:
 | Locate checkpoint | 9 | ~1 min |
 | Log model to MLflow | 10 | ~5 min |
 | Inference comparison | 11 | ~10 min |
-| vLLM config cleanup | 12 | ~1 min |
 | Deploy model (UI) | markdown cell | ~5–10 min |
-| Test vLLM endpoint | 13 | ~1 min |
+| Test vLLM endpoint | 12 | ~1 min |
 
 ---
 
 ## Deploy Model via RHOAI UI
 
-After training completes and Cell 12 sanitizes the tokenizer config:
+After training completes:
 
 1. Go to your Data Science Project → **Models** → **Deploy model**.
-2. Select **Single-model serving** platform.
-3. Configure:
+2. Configure:
 
 | Field | Value |
 |-------|-------|
+| Model type | **Generative AI model** |
+| Deployment method | **Inference service** (KServe with a serving runtime template). The LLM inference service options target Models as a Service and use a different endpoint |
+| Model location | **Cluster storage** → PVC `shared-support-data`, path from Cell 9 output |
 | Model deployment name | `banking-routing-model` |
-| Hardware profile | 1 GPU (the L40S the workbench is not using) |
 | Serving runtime | `vLLM NVIDIA GPU ServingRuntime for KServe` |
-| Model location | Existing data connection → PVC path from Cell 9 output |
-| Token authentication | Off, so Cell 13 can call the in-cluster predictor without a token |
+| Hardware profile | 1 GPU (one the workbench is not using) |
+| Additional runtime arguments | `--gpu-memory-utilization=0.4` if GPUs are time-sliced, so vLLM does not reserve 90% of a shared GPU |
+| Token authentication | Off, so Cell 12 can call the in-cluster predictor without a token |
 
 Example PVC-relative path:
 
@@ -196,13 +197,15 @@ Example PVC-relative path:
 support-checkpoints/hf_format/samples_30009.0
 ```
 
-4. Wait for the green checkmark, then run Cell 13.
+3. Wait for the green checkmark, then run Cell 12. It lists the served model and sends three test complaints.
 
 The endpoint URL is derived automatically:
 
 ```
-http://banking-routing-model-predictor.<namespace>.svc.cluster.local/v1
+http://banking-routing-model-predictor.<namespace>.svc.cluster.local:8080/v1
 ```
+
+The predictor Service is headless (`clusterIP: None`), so its DNS name resolves straight to the vLLM pod and you must use port `8080`. The URL the InferenceService reports has no port; calling it on port 80 gives `Connection refused`.
 
 ---
 
@@ -214,7 +217,7 @@ http://banking-routing-model-predictor.<namespace>.svc.cluster.local/v1
 | 7–8 | "RHOAI distributes OSFT training across multiple GPUs, logging metrics to MLflow." |
 | 11 | "Watch the base model hallucinate JSON format — wrong keys, wrong types. The fine-tuned model outputs strict routing JSON." |
 | UI deploy | "We serve the fine-tuned weights directly from shared storage via vLLM — no export step." |
-| 13 | "Production-grade inference: same JSON schema, sub-second latency, API-ready." |
+| 12 | "Production-grade inference: same JSON schema, sub-second latency, API-ready." |
 
 ---
 
@@ -227,10 +230,12 @@ http://banking-routing-model-predictor.<namespace>.svc.cluster.local/v1
 | `DEMO_PVC_NAME` | `shared-support-data` | Shared PVC name |
 | `DEMO_SA_NAME` | `osft-dist-banking-demo` | Training worker ServiceAccount |
 | `VLLM_MODEL_NAME` | `banking-routing-model` | Model name in RHOAI UI and inference cell |
+| `TRAIN_NNODES` | `1` | Training nodes. Set it on the workbench too if you change it |
+| `TRAIN_GPUS_PER_NODE` | `1` | GPUs (and processes) per training node. Keep `1` on time-sliced GPUs |
 | `CUSTOM_IMAGE` | — | Optional. Only used if you build `container/Dockerfile` and skip Cell 5 |
 | `K8S_VERIFY_SSL` | `true` | Set `false` only for sandbox clusters with self-signed certs |
 
-Training shape (notebook Cells 4 and 7, also `config/demo-config.yaml`): 2 nodes, 1 process and 1 GPU per node, 4 CPU, 32 Gi memory, 3 epochs, full Banking77 training split. That fits two `g6e.2xlarge` workers. If a training pod is OOMKilled, lower `max_tokens_per_gpu` from `64000` to `32768`. Set `HF_TOKEN` as a workbench environment variable so the training pods can download the base model.
+Training shape (notebook Cells 2, 4 and 7, also `config/demo-config.yaml`): `TRAIN_NNODES` nodes (default 1), `TRAIN_GPUS_PER_NODE` GPUs and processes per node (default 1), 4 CPU, 32 Gi memory, 3 epochs, full Banking77 training split. One L40S or H100 is enough for this 1.5B model; set `TRAIN_NNODES=2` to spread it over two `g6e.2xlarge` workers. If a training pod is OOMKilled, lower `max_tokens_per_gpu` from `64000` to `32768`. Set `HF_TOKEN` as a workbench environment variable so the training pods can download the base model.
 
 See also `config/demo-config.yaml` for a YAML reference of all settings.
 
@@ -252,7 +257,13 @@ Confirm `scripts/setup.sh` was run and training workers use ServiceAccount `osft
 
 ### vLLM deployment fails after training
 
-Run Cell 12 before deploying. OSFT occasionally writes a `quantization_config` block that vLLM rejects.
+OSFT occasionally writes a `quantization_config` block that vLLM rejects. Check from a workbench terminal:
+
+```bash
+grep -l quantization_config /opt/app-root/src/shared/support-checkpoints/hf_format/samples_*.0/*.json
+```
+
+If a file is listed, remove the `quantization_config` key from it and redeploy.
 
 ### PVC stays Pending
 
@@ -278,6 +289,14 @@ oc get pod -n osft-baning-support-demo -l opendatahub.io/dashboard=true \
 ### Harmless Cell 6 warning about `kubeflow-trainer-public`
 
 On RHOAI 3.5, the `kubeflow-system` namespace often does not exist. You may see a warning when connecting to the Trainer client — this is **cosmetic only** and does not affect training. No action required.
+
+### Single-node cluster or time-sliced GPUs
+
+Keep the defaults (`TRAIN_NNODES=1`, `TRAIN_GPUS_PER_NODE=1`). `verify-cluster.sh` prints each GPU node's physical GPU count and sharing strategy. With time-slicing (for example, 2 physical GPUs advertised as `nvidia.com/gpu: 40`), do not raise `TRAIN_GPUS_PER_NODE`: a pod can get two slices of the same physical GPU and NCCL fails. Time-slicing also shares GPU memory between the TrainJob, the workbench, and vLLM, so keep the workbench on CPU while training and deploy vLLM with a lower `--gpu-memory-utilization` (for example `0.4`).
+
+### Training fails with `CERTIFICATE_VERIFY_FAILED` calling MLflow
+
+The cluster's router uses a self-signed or private CA. The workbench trusts it through the `workbench-trusted-ca-bundle` ConfigMap that RHOAI mounts at `/etc/pki/tls/custom-certs`. Cell 7 mounts the same ConfigMap into the training pods and sets `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE`, so re-run Cell 7 with the current notebook. Set `TRAIN_CA_BUNDLE_CONFIGMAP` on the workbench if your bundle lives in a different ConfigMap.
 
 ### TrainJob stays suspended or pending
 

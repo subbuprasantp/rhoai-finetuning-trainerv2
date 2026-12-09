@@ -19,7 +19,9 @@ training:
   mlflow_experiment: banking77-routing-osft
   mlflow_run_name: qwen-1.5b-run-01
   num_epochs: 3
-  nnodes: 2
+  # Workbench env vars TRAIN_NNODES / TRAIN_GPUS_PER_NODE (default 1 / 1).
+  # Original two-worker demo: nnodes 2. Keep gpus_per_node 1 on time-sliced GPUs.
+  nnodes: 1
   nproc_per_node: 1
   gpus_per_node: 1
   cpu_per_node: 4

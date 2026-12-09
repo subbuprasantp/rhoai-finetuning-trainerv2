@@ -5,6 +5,11 @@ metadata:
   namespace: osft-banking-support-demo
   labels:
     app.kubernetes.io/part-of: rhoai-banking-support-demo
+    # Without this label the RHOAI dashboard does not list the PVC under
+    # "Attach existing storage" in the workbench form.
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: shared-support-data
 spec:
   accessModes:
     - ReadWriteMany

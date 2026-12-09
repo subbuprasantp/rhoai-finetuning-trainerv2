@@ -13,6 +13,10 @@ fi
 
 DEMO_NAMESPACE="${DEMO_NAMESPACE:-osft-banking-support-demo}"
 STORAGE_CLASS="${STORAGE_CLASS:-efs-csi}"
+# Training shape; must match the workbench env vars the notebook reads (Cell 2).
+TRAIN_NNODES="${TRAIN_NNODES:-1}"
+TRAIN_GPUS_PER_NODE="${TRAIN_GPUS_PER_NODE:-1}"
+TRAIN_TOTAL_GPUS=$((TRAIN_NNODES * TRAIN_GPUS_PER_NODE))
 
 PASS=0
 FAIL=0
@@ -36,6 +40,7 @@ warn() {
 echo "==> OpenShift AI 3.5 banking demo — cluster checks"
 echo "    Namespace:     ${DEMO_NAMESPACE}"
 echo "    Storage class: ${STORAGE_CLASS}"
+echo "    Training:      ${TRAIN_NNODES} node(s) x ${TRAIN_GPUS_PER_NODE} GPU(s)"
 echo "    These checks only read the cluster."
 echo ""
 
@@ -144,34 +149,41 @@ else
 fi
 
 gpu_nodes=0
-other_instance=0
-node_rows="$("${KUBECTL}" get nodes -o go-template='{{range .items}}{{.metadata.name}}{{"\t"}}{{range .status.conditions}}{{if eq .type "Ready"}}{{.status}}{{end}}{{end}}{{"\t"}}{{index .status.allocatable "nvidia.com/gpu"}}{{"\t"}}{{index .metadata.labels "node.kubernetes.io/instance-type"}}{{"\n"}}{{end}}' 2>/dev/null || true)"
+fit_nodes=0
+time_sliced=0
+node_rows="$("${KUBECTL}" get nodes -o go-template='{{range .items}}{{.metadata.name}}{{"\t"}}{{range .status.conditions}}{{if eq .type "Ready"}}{{.status}}{{end}}{{end}}{{"\t"}}{{index .status.allocatable "nvidia.com/gpu"}}{{"\t"}}{{index .metadata.labels "node.kubernetes.io/instance-type"}}{{"\t"}}{{index .metadata.labels "nvidia.com/gpu.product"}}{{"\t"}}{{index .metadata.labels "nvidia.com/gpu.count"}}{{"\t"}}{{index .metadata.labels "nvidia.com/gpu.sharing-strategy"}}{{"\n"}}{{end}}' 2>/dev/null || true)"
 if [[ -z "${node_rows}" ]]; then
   fail "could not list nodes"
 else
-    while IFS=$'\t' read -r name ready gpus itype; do
+  while IFS=$'\t' read -r name ready gpus itype product physical sharing; do
     [[ -z "${name}" ]] && continue
-    if [[ "${itype}" == "<no value>" || "${itype}" == "<none>" ]]; then
-      itype=""
-    fi
-    if [[ "${gpus}" == "<no value>" || "${gpus}" == "<none>" ]]; then
-      gpus=""
-    fi
+    for var in itype gpus product physical sharing; do
+      if [[ "${!var}" == "<no value>" || "${!var}" == "<none>" ]]; then
+        printf -v "${var}" '%s' ""
+      fi
+    done
     if [[ "${ready}" == "True" && "${gpus}" =~ ^[1-9][0-9]*$ ]]; then
       gpu_nodes=$((gpu_nodes + 1))
-      printf '      GPU node %s allocatable=%s instance=%s\n' "${name}" "${gpus}" "${itype:-unknown}"
-      if [[ -n "${itype}" && "${itype}" != "g6e.2xlarge" ]]; then
-        other_instance=$((other_instance + 1))
+      printf '      GPU node %s allocatable=%s physical=%s product=%s sharing=%s instance=%s\n' \
+        "${name}" "${gpus}" "${physical:-?}" "${product:-?}" "${sharing:-none}" "${itype:-unknown}"
+      if (( gpus >= TRAIN_GPUS_PER_NODE )); then
+        fit_nodes=$((fit_nodes + 1))
+      fi
+      if [[ "${sharing}" == "time-slicing" ]]; then
+        time_sliced=$((time_sliced + 1))
       fi
     fi
   done <<< "${node_rows}"
-  if (( gpu_nodes >= 2 )); then
-    pass "${gpu_nodes} Ready nodes advertise at least 1 nvidia.com/gpu"
+  if (( fit_nodes >= TRAIN_NNODES )); then
+    pass "${fit_nodes} Ready node(s) advertise nvidia.com/gpu >= ${TRAIN_GPUS_PER_NODE} (TrainJob needs ${TRAIN_NNODES})"
   else
-    fail "need 2 Ready nodes with nvidia.com/gpu >= 1; found ${gpu_nodes}"
+    fail "need ${TRAIN_NNODES} Ready node(s) with nvidia.com/gpu >= ${TRAIN_GPUS_PER_NODE}; found ${fit_nodes}. Set TRAIN_NNODES/TRAIN_GPUS_PER_NODE in .env and on the workbench to match the cluster"
   fi
-  if (( other_instance > 0 )); then
-    warn "one or more GPU nodes are not g6e.2xlarge; this demo requests 1 GPU, 4 CPU, and 32Gi per node"
+  if (( time_sliced > 0 && TRAIN_GPUS_PER_NODE > 1 )); then
+    warn "GPUs are time-sliced; TRAIN_GPUS_PER_NODE=${TRAIN_GPUS_PER_NODE} can hand one pod two slices of the same physical GPU and NCCL fails. Use TRAIN_GPUS_PER_NODE=1"
+  fi
+  if (( time_sliced > 0 )); then
+    warn "GPUs are time-sliced, so GPU memory is shared: keep the workbench on CPU while training and cap vLLM with --gpu-memory-utilization"
   fi
 fi
 
@@ -246,7 +258,7 @@ else
             max_quota=${quota}
           fi
         done <<< "${quota_rows}"
-        if (( max_quota >= 2 )); then
+        if (( max_quota >= TRAIN_TOTAL_GPUS )); then
           admitted=1
           pass "LocalQueue/${lq_name} uses ClusterQueue/${cq_name} with nvidia.com/gpu nominalQuota ${max_quota}"
         else
@@ -254,7 +266,7 @@ else
         fi
       done <<< "${lq_rows}"
       if (( admitted == 0 )); then
-        fail "no LocalQueue in ${DEMO_NAMESPACE} can admit nvidia.com/gpu: 2 at once"
+        fail "no LocalQueue in ${DEMO_NAMESPACE} can admit nvidia.com/gpu: ${TRAIN_TOTAL_GPUS} at once"
       fi
     fi
   fi
